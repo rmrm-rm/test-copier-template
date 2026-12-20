@@ -1,0 +1,19 @@
+[project]
+name = "copier-templates"
+version = "0.0.0"
+description = "Copier templates and the workflows that create repositories from them"
+readme = "README.md"
+requires-python = ">=3.13"
+dependencies = ["copier>=9.19.1,<10"]
+
+[dependency-groups]
+dev = ["pytest>=8", "pyyaml>=6", "ruff>=0.12"]
+
+[tool.uv]
+package = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[tool.ruff]
+extend-exclude = ["batch-template"]

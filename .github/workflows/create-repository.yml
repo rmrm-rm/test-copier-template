@@ -1,0 +1,96 @@
+name: Create repository
+
+on:
+  workflow_dispatch:
+    inputs:
+      repository_name:
+        description: 作成するリポジトリ名
+        required: true
+        type: string
+      project_name:
+        description: プロジェクト名（空ならリポジトリ名と同じ）
+        required: false
+        type: string
+      visibility:
+        description: 公開範囲
+        required: true
+        type: choice
+        options: [private, public]
+        default: private
+
+permissions: {}
+
+jobs:
+  create:
+    runs-on: ubuntu-latest
+    env:
+      # GITHUB_TOKEN ではリポジトリを作成できないため PAT を使う
+      GH_TOKEN: ${{ secrets.REPO_CREATE_TOKEN }}
+      OWNER: ${{ github.repository_owner }}
+      OWNER_TYPE: ${{ github.event.repository.owner.type }}
+      REPO_NAME: ${{ inputs.repository_name }}
+      PROJECT_NAME: ${{ inputs.project_name || inputs.repository_name }}
+      VISIBILITY: ${{ inputs.visibility }}
+    steps:
+      - name: Check inputs and secrets
+        env:
+          UPDATE_TOKEN: ${{ secrets.COPIER_UPDATE_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ] || [ -z "$UPDATE_TOKEN" ]; then
+            echo "::error::Secrets REPO_CREATE_TOKEN と COPIER_UPDATE_TOKEN の両方が必要です"
+            exit 1
+          fi
+          if [[ ! "$REPO_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
+            echo "::error::リポジトリ名に使えるのは英数字と . _ - だけです"
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          token: ${{ secrets.REPO_CREATE_TOKEN }}
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+
+      - name: Configure git
+        run: |
+          gh auth setup-git
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      # 生成に失敗したときに空のリポジトリが残らないよう、作成より先に生成する。
+      # ローカルパスではなく URL から生成し、以後の copier update で参照できるようにする。
+      - name: Generate project
+        run: |
+          uv run --locked --no-dev copier copy --defaults \
+            --data "project_name=$PROJECT_NAME" \
+            "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/project"
+          cd "$RUNNER_TEMP/project"
+          git init -b main
+          git add -A
+          git commit -m "Initial commit from copier template"
+
+      - name: Create repository
+        run: |
+          if [ "$OWNER_TYPE" = "Organization" ]; then
+            endpoint="orgs/$OWNER/repos"
+          else
+            endpoint="user/repos"
+          fi
+          private=true
+          if [ "$VISIBILITY" = "public" ]; then private=false; fi
+          gh api --method POST "$endpoint" -f name="$REPO_NAME" -F private="$private" --jq .html_url
+
+      - name: Set update token
+        env:
+          UPDATE_TOKEN: ${{ secrets.COPIER_UPDATE_TOKEN }}
+        run: printf '%s' "$UPDATE_TOKEN" | gh secret set COPIER_UPDATE_TOKEN --repo "$OWNER/$REPO_NAME"
+
+      - name: Push project
+        working-directory: ${{ runner.temp }}/project
+        run: |
+          git remote add origin "https://github.com/$OWNER/$REPO_NAME.git"
+          git push -u origin main
+          echo "作成しました: https://github.com/$OWNER/$REPO_NAME" >> "$GITHUB_STEP_SUMMARY"
