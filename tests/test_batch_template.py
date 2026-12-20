@@ -1,3 +1,4 @@
+import os
 import shutil
 import subprocess
 from pathlib import Path
@@ -66,12 +67,16 @@ def test_project_name_is_embedded(project: Path) -> None:
     assert "package_name" not in answers
     # Actions の式が Jinja に展開されず、そのまま残っていること
     workflow = (project / ".github/workflows/copier-update.yml").read_text()
-    assert "${{ secrets.COPIER_UPDATE_TOKEN }}" in workflow
+    assert "${{ secrets.GH_APP_PRIVATE_KEY }}" in workflow
     assert not list(project.rglob("*.jinja"))
 
 
-def test_generated_project_passes_its_tests(project: Path) -> None:
-    subprocess.run(["uv", "run", "--no-config", "pytest"], cwd=project, check=True)
+def test_generated_project_passes_its_tests(project: Path, tmp_path: Path) -> None:
+    # このリポジトリの仮想環境を使い回さず、生成先専用の環境を作らせる
+    env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
+    env["POETRY_VIRTUALENVS_PATH"] = str(tmp_path / "venvs")
+    for command in (["install"], ["run", "My-batch.job"], ["run", "pytest"]):
+        subprocess.run(["poetry", *command], cwd=project, env=env, check=True)
 
 
 @pytest.mark.parametrize("name", ["1batch", "バッチ", "batch-", "a b"])

@@ -1,15 +1,11 @@
 {
   "name": "copier-templates",
   "build": { "dockerfile": "Dockerfile" },
-  "features": {
-    "ghcr.io/devcontainers/features/github-cli:1": {}
-  },
   // ホスト側の .venv と衝突しないよう、仮想環境はワークスペースの外に置く
   "containerEnv": {
-    "UV_PROJECT_ENVIRONMENT": "/home/vscode/.venv",
-    "UV_LINK_MODE": "copy"
+    "POETRY_VIRTUALENVS_IN_PROJECT": "false"
   },
-  "postCreateCommand": "uv sync --locked",
+  "postCreateCommand": "poetry install",
   "customizations": {
     "vscode": {
       "extensions": [
@@ -17,10 +13,7 @@
         "charliermarsh.ruff",
         "samuelcolvin.jinjahtml",
         "github.vscode-github-actions"
-      ],
-      "settings": {
-        "python.defaultInterpreterPath": "/home/vscode/.venv/bin/python"
-      }
+      ]
     }
   }
 }

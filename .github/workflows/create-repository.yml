@@ -18,28 +18,22 @@ on:
         options: [private, public]
         default: private
 
-permissions: {}
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash # パイプ途中の失敗も検出する（pipefail）
 
 jobs:
   create:
     runs-on: ubuntu-latest
     env:
-      # GITHUB_TOKEN ではリポジトリを作成できないため PAT を使う
-      GH_TOKEN: ${{ secrets.REPO_CREATE_TOKEN }}
       OWNER: ${{ github.repository_owner }}
-      OWNER_TYPE: ${{ github.event.repository.owner.type }}
       REPO_NAME: ${{ inputs.repository_name }}
-      PROJECT_NAME: ${{ inputs.project_name || inputs.repository_name }}
-      VISIBILITY: ${{ inputs.visibility }}
     steps:
-      - name: Check inputs and secrets
-        env:
-          UPDATE_TOKEN: ${{ secrets.COPIER_UPDATE_TOKEN }}
+      - name: Check repository name
         run: |
-          if [ -z "$GH_TOKEN" ] || [ -z "$UPDATE_TOKEN" ]; then
-            echo "::error::Secrets REPO_CREATE_TOKEN と COPIER_UPDATE_TOKEN の両方が必要です"
-            exit 1
-          fi
           if [[ ! "$REPO_NAME" =~ ^[A-Za-z0-9._-]+$ ]]; then
             echo "::error::リポジトリ名に使えるのは英数字と . _ - だけです"
             exit 1
@@ -47,24 +41,42 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          token: ${{ secrets.REPO_CREATE_TOKEN }}
           persist-credentials: false
-
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
-          enable-cache: false
+          python-version: "3.13"
+      - name: Install dependencies
+        run: |
+          pipx install poetry==2.5.3
+          poetry install --only main
+
+      - name: Create app token for repository creation
+        id: create-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          permission-administration: write
+          permission-contents: read
 
       - name: Configure git
         run: |
-          gh auth setup-git
+          # トークンは保存せず、git が必要とするたびに環境変数 APP_TOKEN から渡す
+          # shellcheck disable=SC2016
+          git config --global credential.https://github.com.helper \
+            '!f() { echo username=x-access-token; echo "password=$APP_TOKEN"; }; f'
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       # 生成に失敗したときに空のリポジトリが残らないよう、作成より先に生成する。
       # ローカルパスではなく URL から生成し、以後の copier update で参照できるようにする。
       - name: Generate project
+        env:
+          APP_TOKEN: ${{ steps.create-token.outputs.token }}
+          PROJECT_NAME: ${{ inputs.project_name || inputs.repository_name }}
         run: |
-          uv run --locked --no-dev copier copy --defaults \
+          poetry run copier copy --defaults \
             --data "project_name=$PROJECT_NAME" \
             "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/project"
           cd "$RUNNER_TEMP/project"
@@ -73,24 +85,67 @@ jobs:
           git commit -m "Initial commit from copier template"
 
       - name: Create repository
+        env:
+          APP_TOKEN: ${{ steps.create-token.outputs.token }}
+          OWNER_TYPE: ${{ github.event.repository.owner.type }}
+          PRIVATE: ${{ inputs.visibility != 'public' }}
         run: |
           if [ "$OWNER_TYPE" = "Organization" ]; then
             endpoint="orgs/$OWNER/repos"
           else
             endpoint="user/repos"
           fi
-          private=true
-          if [ "$VISIBILITY" = "public" ]; then private=false; fi
-          gh api --method POST "$endpoint" -f name="$REPO_NAME" -F private="$private" --jq .html_url
+          jq -n --arg name "$REPO_NAME" --argjson private "$PRIVATE" '{name: $name, private: $private}' \
+            | curl --silent --show-error --fail-with-body \
+              -H "Authorization: Bearer $APP_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$GITHUB_API_URL/$endpoint" --data @- \
+            | jq -r '.html_url // .'
 
-      - name: Set update token
+      # 作成したリポジトリだけを操作できるトークンに切り替える
+      - name: Create app token for the new repository
+        id: repo-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ secrets.GH_APP_ID }}
+          private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ inputs.repository_name }}
+          permission-contents: write
+          permission-secrets: write
+          permission-workflows: write
+
+      # 作成先の copier-update.yml が使う
+      - name: Set app credentials
         env:
-          UPDATE_TOKEN: ${{ secrets.COPIER_UPDATE_TOKEN }}
-        run: printf '%s' "$UPDATE_TOKEN" | gh secret set COPIER_UPDATE_TOKEN --repo "$OWNER/$REPO_NAME"
+          APP_TOKEN: ${{ steps.repo-token.outputs.token }}
+          GH_APP_ID: ${{ secrets.GH_APP_ID }}
+          GH_APP_PRIVATE_KEY: ${{ secrets.GH_APP_PRIVATE_KEY }}
+        run: |
+          api() {
+            curl --silent --show-error --fail-with-body \
+              -H "Authorization: Bearer $APP_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              -H "X-GitHub-Api-Version: 2022-11-28" \
+              "$@"
+          }
+          secrets="$GITHUB_API_URL/repos/$OWNER/$REPO_NAME/actions/secrets"
+          public_key="$(api "$secrets/public-key")"
+          key="$(jq -r .key <<< "$public_key")"
+          key_id="$(jq -r .key_id <<< "$public_key")"
+
+          for name in GH_APP_ID GH_APP_PRIVATE_KEY; do
+            encrypted="$(printf '%s' "${!name}" | poetry run python scripts/encrypt_secret.py "$key")"
+            jq -n --arg value "$encrypted" --arg key_id "$key_id" '{encrypted_value: $value, key_id: $key_id}' \
+              | api --request PUT "$secrets/$name" --data @-
+          done
 
       - name: Push project
-        working-directory: ${{ runner.temp }}/project
+        env:
+          APP_TOKEN: ${{ steps.repo-token.outputs.token }}
         run: |
+          cd "$RUNNER_TEMP/project"
           git remote add origin "https://github.com/$OWNER/$REPO_NAME.git"
           git push -u origin main
           echo "作成しました: https://github.com/$OWNER/$REPO_NAME" >> "$GITHUB_STEP_SUMMARY"

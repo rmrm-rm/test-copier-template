@@ -6,21 +6,33 @@
 copier.yml                                 テンプレートの設定と質問
 batch-template/                            バッチ用テンプレート本体
 .github/workflows/create-repository.yml    リポジトリ作成
-.devcontainer/ , pyproject.toml            テンプレート開発環境
+scripts/                                   ワークフローから使うスクリプト
+.devcontainer/ , pyproject.toml            テンプレート開発環境（Poetry）
 ```
 
 ## 初期設定
 
-fine-grained personal access token を 2 つ作り、このリポジトリの Actions secrets に登録します。
-対象はどちらも、このリポジトリのオーナーの **All repositories** にします（これから作るリポジトリも対象に含めるため）。
+GitHub App の認証情報を、このリポジトリの Actions secrets に登録します。
 
-| Secret | 用途 | Repository permissions（すべて Read and write） |
-| --- | --- | --- |
-| `REPO_CREATE_TOKEN` | リポジトリの作成と初回 push | Administration, Contents, Secrets, Workflows |
-| `COPIER_UPDATE_TOKEN` | 作成先での更新 PR | Contents, Pull requests, Workflows |
+| Secret | 値 |
+| --- | --- |
+| `GH_APP_ID` | App ID（Client ID でも可） |
+| `GH_APP_PRIVATE_KEY` | 秘密鍵（PEM ファイルの中身全体） |
 
-`COPIER_UPDATE_TOKEN` は、作成したリポジトリの Secrets に自動でコピーされます。
-トークンを更新したときは、作成済みのリポジトリの Secrets も更新してください。
+App には次の Repository permissions（すべて Read and write）が必要です。
+
+- Administration（リポジトリの作成）
+- Contents, Workflows（テンプレートの取得、ワークフローを含むファイルの push）
+- Secrets（作成先への認証情報の登録）
+- Pull requests（更新 PR の作成）
+
+App はこのリポジトリのオーナーに、**All repositories** を対象としてインストールします（これから作るリポジトリも対象に含めるため）。
+
+### 認証情報の扱い
+
+作成先のリポジトリが自分で更新 PR を作れるよう、上の 2 つの secret は作成したリポジトリにも自動で登録されます。
+そのため、**作成先のどれか 1 つにでも書き込める人は、ワークフローを通じて App の全権限を使えます。**
+秘密鍵を更新したときは、作成済みのリポジトリの secret も更新してください。
 
 ## リポジトリを作成する
 
@@ -40,7 +52,7 @@ Actions タブの **Create repository** を実行します。
 1. 開発コンテナで `batch-template/` を編集し、テストを実行します。
 
    ```bash
-   uv run pytest
+   poetry run pytest
    ```
 
 2. `main` にマージした後、バージョンタグを付けて push します。
@@ -52,12 +64,13 @@ Actions タブの **Create repository** を実行します。
 
 Copier は最新のバージョンタグを参照します。**タグを付けるまで、変更は新規作成にも更新にも反映されません。**
 
-作成したリポジトリでは、毎週月曜 09:17（JST）に `copier update --conflict rej` が動き、更新があれば PR が作られます。
+作成したリポジトリでは、毎週月曜 0:00（JST）に `copier update --conflict rej` が動き、更新があれば PR が作られます。
+Actions タブの **Copier update** から手動でも実行できます。
 コンフリクトした箇所はテンプレート側の内容になり、プロジェクト側で加えていた変更は `*.rej` として PR に含まれます。`*.rej` が残っている間は CI が失敗します。
 一度 PR を作ったバージョンについては、PR を閉じた後も作り直しません。
 
 手元で生成結果を確認するには、次のように実行します（`--vcs-ref HEAD` で未リリースの変更も対象になります）。
 
 ```bash
-uv run copier copy --vcs-ref HEAD . /tmp/my-batch
+poetry run copier copy --vcs-ref HEAD . /tmp/my-batch
 ```
