@@ -1,13 +1,15 @@
 import logging
+import time
 
 logger = logging.getLogger(__name__)
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO)
+    started_at = time.perf_counter()
     logger.info("{{ project_name }}: start")
     # ここにバッチ処理を書く
-    logger.info("{{ project_name }}: done")
+    logger.info("{{ project_name }}: done (%.2fs)", time.perf_counter() - started_at)
 
 
 if __name__ == "__main__":
