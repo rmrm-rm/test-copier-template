@@ -19,14 +19,21 @@ GitHub App の認証情報を、このリポジトリの Actions secrets に登�
 | `GH_APP_ID` | App ID（Client ID でも可） |
 | `GH_APP_PRIVATE_KEY` | 秘密鍵（PEM ファイルの中身全体） |
 
+`GH_APP_PRIVATE_KEY` には、App の設定画面の **Generate a private key** でダウンロードした `.pem` ファイルの中身を、
+`-----BEGIN RSA PRIVATE KEY-----` から `-----END RSA PRIVATE KEY-----` の行まで改行も含めてすべて貼り付けます。
+設定画面に表示される `SHA256:...` は鍵の識別用の値（フィンガープリント）で、秘密鍵ではありません。
+
 App には次の Repository permissions（すべて Read and write）が必要です。
 
-- Administration（リポジトリの作成）
+- Administration, Repository creation（リポジトリの作成）
 - Contents, Workflows（テンプレートの取得、ワークフローを含むファイルの push）
 - Secrets（作成先への認証情報の登録）
 - Pull requests（更新 PR の作成）
 
 App はこのリポジトリのオーナーに、**All repositories** を対象としてインストールします（これから作るリポジトリも対象に含めるため）。
+
+Repository creation が足りないと、リポジトリの作成が `403 Rate Limit Exceeded` で失敗します（実際のレート制限ではありません）。
+インストール後に権限を変えたときは、インストール先での承認も必要です。
 
 ### 認証情報の扱い
 

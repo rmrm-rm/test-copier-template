@@ -50,6 +50,8 @@ jobs:
           pipx install poetry==2.5.3
           poetry install --only main
 
+      # リポジトリの作成には Repository creation 権限が要るが、この Action には指定用の入力がない。
+      # permission-* を 1 つでも書くとトークンから外れるため、ここでは絞らず App の権限をそのまま使う。
       - name: Create app token for repository creation
         id: create-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
@@ -57,8 +59,6 @@ jobs:
           client-id: ${{ secrets.GH_APP_ID }}
           private-key: ${{ secrets.GH_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
-          permission-administration: write
-          permission-contents: read
 
       - name: Configure git
         run: |
