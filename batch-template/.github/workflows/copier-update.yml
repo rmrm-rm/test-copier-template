@@ -19,6 +19,9 @@ defaults:
 jobs:
   update:
     runs-on: ubuntu-latest
+    env:
+      # copier update --conflict inline が書き込むコンフリクトマーカー
+      CONFLICT_MARKERS: ^(<<<<<<< before updating|>>>>>>> after updating)$
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -49,14 +52,61 @@ jobs:
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Update from template
+        id: update
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
-        run: pipx run --spec 'copier==9.19.1' copier update --defaults --conflict rej
+        run: |
+          # コンフリクトはファイル内にマーカーとして残し、手元で解消してもらう
+          pipx run --spec 'copier==9.19.1' copier update --defaults --conflict inline
 
-      - name: Create pull request
+          if [ -z "$(git status --porcelain)" ]; then
+            echo "テンプレートの更新はありません" >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          version="$(sed -n 's/^_commit: *//p' .copier-answers.yml)"
+          {
+            echo "version=$version"
+            echo "branch=copier/update-$version"
+          } >> "$GITHUB_OUTPUT"
+
+      # 同じバージョンの PR が既にあれば（クローズ済みも含む）何もしない。
+      # PR ブランチ上で手作業で解消した内容を上書きしないため。
+      - name: Check existing pull request
+        id: existing
+        if: steps.update.outputs.branch != ''
+        env:
+          APP_TOKEN: ${{ steps.app-token.outputs.token }}
+          BRANCH: ${{ steps.update.outputs.branch }}
+        run: |
+          url="$(curl --silent --show-error --fail-with-body --get \
+            -H "Authorization: Bearer $APP_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls" \
+            --data-urlencode "state=all" \
+            --data-urlencode "head=$GITHUB_REPOSITORY_OWNER:$BRANCH" \
+            | jq -r '.[0].html_url // empty')"
+          if [ -n "$url" ]; then
+            echo "既に PR があります: $url" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          echo "url=$url" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        if: steps.update.outputs.branch != '' && steps.existing.outputs.url == ''
+        with:
+          python-version: "3.13"
+
+      - name: Install Poetry
+        if: steps.update.outputs.branch != '' && steps.existing.outputs.url == ''
+        run: pipx install poetry==2.5.3
+
+      - name: Lock dependencies and create pull request
+        if: steps.update.outputs.branch != '' && steps.existing.outputs.url == ''
         env:
           APP_TOKEN: ${{ steps.app-token.outputs.token }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          VERSION: ${{ steps.update.outputs.version }}
+          BRANCH: ${{ steps.update.outputs.branch }}
         run: |
           api() {
             curl --silent --show-error --fail-with-body \
@@ -65,42 +115,72 @@ jobs:
               -H "X-GitHub-Api-Version: 2022-11-28" \
               "$@"
           }
-          pulls="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls"
+          list() { while IFS= read -r file; do echo "- \`$file\`"; done <<< "$1"; }
 
-          if [ -z "$(git status --porcelain)" ]; then
-            echo "テンプレートの更新はありません" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          version="$(sed -n 's/^_commit: *//p' .copier-answers.yml)"
-          branch="copier/update-$version"
-
-          # 同じバージョンの PR が既にあれば（クローズ済みも含む）何もしない。
-          # PR ブランチ上で手作業で解消した内容を上書きしないため。
-          existing="$(api --get "$pulls" \
-            --data-urlencode "state=all" \
-            --data-urlencode "head=$GITHUB_REPOSITORY_OWNER:$branch" \
-            | jq -r '.[0].html_url // empty')"
-          if [ -n "$existing" ]; then
-            echo "既に PR があります: $existing" >> "$GITHUB_STEP_SUMMARY"
-            exit 0
-          fi
-
-          git switch -c "$branch"
+          git switch -c "$BRANCH"
           git add -A
-          git commit -m "chore: update template to $version"
+          conflicts="$(git grep -l --cached -E "$CONFLICT_MARKERS" || true)"
+          deleted="$(git diff --cached --name-only --diff-filter=D)"
 
-          title="chore: update template to $version"
-          body="Copier テンプレートを \`$version\` に更新します。"
-          rejects="$(git ls-files '*.rej')"
-          if [ -n "$rejects" ]; then
-            title="[要コンフリクト解消] $title"
-            body+=$'\n\n次のファイルでコンフリクトしました。該当箇所はテンプレート側の内容になっており、`.rej` にはこのプロジェクトで加えていた変更が入っています。残したい変更を元のファイルへ手で戻し、`.rej` を削除してからマージしてください。\n'
-            while IFS= read -r file; do body+=$'\n'"- \`$file\`"; done <<< "$rejects"
+          # pyproject.toml がコンフリクトしていると依存を解決できないので、poetry lock は手元に任せる
+          lock_log="$RUNNER_TEMP/poetry-lock.log"
+          if grep -qx pyproject.toml <<< "$conflicts"; then
+            lock=skipped
+          elif poetry lock --no-interaction > "$lock_log" 2>&1; then
+            lock=ok
+            git add poetry.lock
+          else
+            lock=failed
+          fi
+          [ -f "$lock_log" ] && cat "$lock_log"
+          git commit --quiet -m "chore: update template to $VERSION"
+
+          title="chore: update template to $VERSION"
+          body="Copier テンプレートを \`$VERSION\` に更新します。"
+          if [ "$lock" != ok ]; then title="[要 poetry lock] $title"; fi
+          if [ -n "$conflicts" ]; then title="[要コンフリクト解消] $title"; fi
+
+          if [ -n "$conflicts" ]; then
+            body+=$'\n\n## コンフリクト\n\n次のファイルにコンフリクトマーカーが残っています。\n\n'"$(list "$conflicts")"
+          fi
+          case "$lock" in
+            skipped) body+=$'\n\n## poetry.lock\n\npyproject.toml がコンフリクトしているため、poetry lock を実行していません。' ;;
+            failed)  body+=$'\n\n## poetry.lock\n\npoetry lock に失敗したため、poetry.lock は更新していません。\n\n<details><summary>poetry lock の出力</summary>\n\n```text\n'"$(tail -n 40 "$lock_log")"$'\n```\n\n</details>' ;;
+          esac
+          if [ -n "$conflicts" ] || [ "$lock" != ok ]; then
+            body+=$'\n\n## マージする前に\n\nこの PR のブランチを手元でチェックアウトし、次の作業をして push してください。\n\n'
+            if [ -n "$conflicts" ]; then
+              body+=$'- コンフリクトを解消する（VS Code ではマージエディタで解消できます）\n'
+            fi
+            if [ "$lock" != ok ]; then
+              body+=$'- `poetry lock` を実行し、更新された `poetry.lock` もコミットする\n'
+            fi
+            body+=$'- CI が通ったら **Ready for review** にしてマージする'
+          fi
+          if [ -n "$deleted" ]; then
+            body+=$'\n\n## 削除したファイル\n\nテンプレートから削除されたため、次のファイルも削除しました。このプロジェクトで手を加えていた場合、その変更も失われています。残したい場合はこのブランチで復元してください。\n\n'"$(list "$deleted")"
           fi
 
-          git push --force origin "$branch"
-          jq -n --arg title "$title" --arg body "$body" --arg head "$branch" --arg base "$DEFAULT_BRANCH" \
-            '{title: $title, body: $body, head: $head, base: $base}' \
-            | api "$pulls" --data @- \
-            | jq -r '.html_url // .' | tee -a "$GITHUB_STEP_SUMMARY"
+          git push --force origin "$BRANCH"
+
+          # 対応が必要な PR は Draft にしてマージできないようにする
+          draft=false
+          if [ -n "$conflicts" ] || [ "$lock" != ok ]; then draft=true; fi
+          create_pr() {
+            jq -n --arg title "$title" --arg body "$body" --arg head "$BRANCH" --arg base "$DEFAULT_BRANCH" \
+              --argjson draft "$1" '{title: $title, body: $body, head: $head, base: $base, draft: $draft}' \
+              | api "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/pulls" --data @-
+          }
+          if ! response="$(create_pr "$draft")"; then
+            # private リポジトリで GitHub Team 以上のプランでないなど、Draft PR を作れない場合は通常の PR にする。
+            # その場合もタイトルと CI（コンフリクトマーカーと poetry.lock の検査）で気付ける。
+            if [ "$draft" = true ]; then
+              echo "$response"
+              echo "::warning::Draft PR を作れなかったため、通常の PR として作成します"
+              response="$(create_pr false)"
+            else
+              echo "$response"
+              exit 1
+            fi
+          fi
+          jq -r '.html_url' <<< "$response" | tee -a "$GITHUB_STEP_SUMMARY"

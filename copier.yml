@@ -3,6 +3,19 @@
 _min_copier_version: "9.0.0"
 _subdirectory: batch-template
 
+# 既定の除外パターンに加え、poetry.lock を更新時だけ除外する。
+# poetry.lock は新規作成時にだけコピーし、更新時は copier update の後に poetry lock で作り直す。
+_exclude:
+  - copier.yml
+  - copier.yaml
+  - "~*"
+  - "*.py[co]"
+  - __pycache__
+  - .git
+  - .DS_Store
+  - .svn
+  - "{% if _copier_operation == 'update' %}poetry.lock{% endif %}"
+
 project_name:
   type: str
   help: プロジェクト名（通常はリポジトリ名と同じ）

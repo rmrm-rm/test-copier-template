@@ -1,4 +1,5 @@
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -75,7 +76,13 @@ def test_generated_project_passes_its_tests(project: Path, tmp_path: Path) -> No
     # このリポジトリの仮想環境を使い回さず、生成先専用の環境を作らせる
     env = {k: v for k, v in os.environ.items() if k != "VIRTUAL_ENV"}
     env["POETRY_VIRTUALENVS_PATH"] = str(tmp_path / "venvs")
-    for command in (["install"], ["run", "My-batch.job"], ["run", "pytest"]):
+    commands = (
+        ["check", "--lock"],
+        ["install"],
+        ["run", "My-batch.job"],
+        ["run", "pytest"],
+    )
+    for command in commands:
         subprocess.run(["poetry", *command], cwd=project, env=env, check=True)
 
 
@@ -93,22 +100,45 @@ def test_invalid_project_name_is_rejected(
         )
 
 
+def update(project: Path) -> None:
+    run_update(project, defaults=True, overwrite=True, conflict="inline", quiet=True)
+
+
 def test_update_applies_cleanly(template: Path, project: Path) -> None:
     release_readme_change(template)
-    run_update(project, defaults=True, overwrite=True, conflict="rej", quiet=True)
+    update(project)
     assert "## 使い方" in (project / "README.md").read_text()
-    assert not list(project.rglob("*.rej"))
+    assert "<<<<<<<" not in (project / "README.md").read_text()
 
 
-def test_update_conflict_creates_rej_file(template: Path, project: Path) -> None:
+def test_update_conflict_leaves_inline_markers(template: Path, project: Path) -> None:
     readme = project / "README.md"
     readme.write_text(readme.read_text().replace("## 実行", "## 独自の見出し"))
     commit_all(project, "customize")
     release_readme_change(template)
 
-    run_update(project, defaults=True, overwrite=True, conflict="rej", quiet=True)
+    update(project)
 
-    # 本体はテンプレート側の内容になり、プロジェクト側の変更が .rej に残る
-    assert "## 使い方" in readme.read_text()
-    assert "<<<<<<<" not in readme.read_text()
-    assert "+## 独自の見出し" in (project / "README.md.rej").read_text()
+    # ワークフローと CI が検出するマーカー
+    assert re.search(
+        r"^<<<<<<< before updating\n## 独自の見出し\n=======\n## 使い方\n>>>>>>> after updating$",
+        readme.read_text(),
+        re.MULTILINE,
+    )
+
+
+def test_poetry_lock_is_copied_only_on_creation(template: Path, project: Path) -> None:
+    assert (project / "poetry.lock").is_file()
+    (project / "poetry.lock").write_text("# locked by the project\n")
+    commit_all(project, "relock")
+    lock = template / "batch-template/poetry.lock"
+    lock.write_text(lock.read_text() + "# changed in the template\n")
+    commit_all(template, "v0.2.0")
+    git(template, "tag", "v0.2.0")
+
+    update(project)
+
+    assert (project / "poetry.lock").read_text() == "# locked by the project\n"
+    assert git(project, "status", "--porcelain").splitlines() == [
+        " M .copier-answers.yml"
+    ]

@@ -6,7 +6,7 @@
 copier.yml                                 テンプレートの設定と質問
 batch-template/                            バッチ用テンプレート本体
 .github/workflows/create-repository.yml    リポジトリ作成
-scripts/                                   ワークフローから使うスクリプト
+scripts/                                   補助スクリプト
 .devcontainer/ , pyproject.toml            テンプレート開発環境（Poetry）
 ```
 
@@ -62,6 +62,13 @@ Actions タブの **Create repository** を実行します。
    poetry run pytest
    ```
 
+   `batch-template/pyproject.toml.jinja` の依存関係を変えたときは、テンプレートの `poetry.lock` も作り直します。
+   テストでも、ロックファイルが古いと失敗します。
+
+   ```bash
+   scripts/lock_template.sh
+   ```
+
 2. `main` にマージした後、バージョンタグを付けて push します。
 
    ```bash
@@ -71,9 +78,14 @@ Actions タブの **Create repository** を実行します。
 
 Copier は最新のバージョンタグを参照します。**タグを付けるまで、変更は新規作成にも更新にも反映されません。**
 
-作成したリポジトリでは、毎週月曜 0:00（JST）に `copier update --conflict rej` が動き、更新があれば PR が作られます。
+作成したリポジトリでは、毎週月曜 0:00（JST）に `copier update --conflict inline` が動き、更新があれば PR が作られます。
 Actions タブの **Copier update** から手動でも実行できます。
-コンフリクトした箇所はテンプレート側の内容になり、プロジェクト側で加えていた変更は `*.rej` として PR に含まれます。`*.rej` が残っている間は CI が失敗します。
+
+- コンフリクトはファイル内にマーカーとして残します。この場合、PR は `[要コンフリクト解消]` の付いた Draft になり、手元で解消してもらいます。
+- `poetry.lock` は新規作成時だけコピーし、更新時は `copier update` の後に `poetry lock` で作り直します。
+  `pyproject.toml` のコンフリクトや依存解決の失敗で作り直せなかった場合は、`[要 poetry lock]` の付いた Draft PR になります。
+- コンフリクトマーカーが残っているか、`poetry.lock` が古い間は、作成先の CI が失敗します。
+- Draft PR を作れない場合は通常の PR として作成し、タイトルと CI で気付けるようにします。個人アカウントの private リポジトリでは Draft PR を使えません（GitHub Team 以上のプランが必要です）。
 一度 PR を作ったバージョンについては、PR を閉じた後も作り直しません。
 
 手元で生成結果を確認するには、次のように実行します（`--vcs-ref HEAD` で未リリースの変更も対象になります）。

@@ -16,17 +16,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Fail if unresolved .rej files remain
+      - name: Fail if conflict markers from copier update remain
         run: |
-          rejects="$(git ls-files '*.rej')"
-          if [ -n "$rejects" ]; then
-            echo "::error::未解消の .rej ファイルがあります"
-            echo "$rejects"
+          if git grep -n -E '^(<<<<<<< before updating|>>>>>>> after updating)$'; then
+            echo "::error::copier update のコンフリクトが解消されていません"
             exit 1
           fi
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - run: pipx install poetry==2.5.3
+      - name: Check poetry.lock is up to date
+        run: poetry check --lock
       - run: poetry install
       - run: poetry run pytest
