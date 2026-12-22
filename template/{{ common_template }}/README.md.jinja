@@ -4,9 +4,15 @@
 
 ```bash
 poetry install
+{%- if template_type == 'batch' %}
 poetry run {{ project_name }}
+{%- endif %}
 poetry run pytest
 ```
+{%- if template_type == 'lambda' %}
+
+Lambda のハンドラーは `{{ package_name }}.handler.handler` です。
+{%- endif %}
 
 ## テンプレートの更新
 

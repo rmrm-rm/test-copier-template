@@ -18,4 +18,4 @@ testpaths = ["tests"]
 pythonpath = ["scripts"]
 
 [tool.ruff]
-extend-exclude = ["batch-template"]
+extend-exclude = ["template"]

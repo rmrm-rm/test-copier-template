@@ -1,7 +1,14 @@
 # Copier は Git リポジトリのルートにある copier.yml しか読まないため、
-# 設定はここに置き、テンプレート本体だけをサブディレクトリに分ける。
-_min_copier_version: "9.0.0"
-_subdirectory: batch-template
+# 設定はここに置き、テンプレート本体だけを template/ に分ける。
+#
+# template/ の中は、テンプレートの種類ごとにフォルダを分けている。
+#   {{ common_template }}/  共通（どの種類でも生成する）
+#   {{ batch_template }}/   template_type が batch のときだけ生成する
+#   {{ lambda_template }}/  template_type が lambda のときだけ生成する
+# フォルダ名の値は末尾の計算値で決まる。"." になったフォルダは中身がプロジェクトのルートに展開され、
+# 空文字になったフォルダは生成されない。同じパスのファイルを複数のフォルダに置くことはできない。
+_min_copier_version: "9.19.1"
+_subdirectory: template
 
 # 既定の除外パターンに加え、poetry.lock を更新時だけ除外する。
 # poetry.lock は新規作成時にだけコピーし、更新時は copier update の後に poetry lock で作り直す。
@@ -16,6 +23,15 @@ _exclude:
   - .svn
   - "{% if _copier_operation == 'update' %}poetry.lock{% endif %}"
 
+template_type:
+  type: str
+  help: テンプレートの種類
+  choices:
+    バッチ: batch
+    Lambda: lambda
+  # template_type を持たない既存プロジェクト（以前は batch しかなかった）は batch として更新する
+  default: batch
+
 project_name:
   type: str
   help: プロジェクト名（通常はリポジトリ名と同じ）
@@ -29,4 +45,20 @@ project_name:
 package_name:
   type: str
   default: "{{ project_name | lower | replace('-', '_') | replace('.', '_') }}"
+  when: false
+
+# 種類別フォルダの名前に使う計算値。質問はせず、回答ファイルにも保存しない。
+common_template:
+  type: str
+  default: "."
+  when: false
+
+batch_template:
+  type: str
+  default: "{{ '.' if template_type == 'batch' else '' }}"
+  when: false
+
+lambda_template:
+  type: str
+  default: "{{ '.' if template_type == 'lambda' else '' }}"
   when: false

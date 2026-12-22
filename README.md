@@ -4,11 +4,36 @@
 
 ```text
 copier.yml                                 テンプレートの設定と質問
-batch-template/                            バッチ用テンプレート本体
+template/                                  テンプレート本体（下記）
 .github/workflows/create-repository.yml    リポジトリ作成
 scripts/                                   補助スクリプト
 .devcontainer/ , pyproject.toml            テンプレート開発環境（Poetry）
 ```
+
+## テンプレートの構成
+
+1 つのテンプレートで複数の種類のプロジェクトを作ります。種類は `template_type` の質問で選びます。
+
+```text
+template/
+  {{_copier_conf.answers_file}}.jinja      回答ファイル（.copier-answers.yml）
+  {{ common_template }}/                   共通（どの種類でも生成する）
+  {{ batch_template }}/                    batch のときだけ生成する
+  {{ lambda_template }}/                   lambda のときだけ生成する
+```
+
+フォルダ名の値は `copier.yml` の計算値（質問せず、回答ファイルにも保存しない値）で決まります。
+値が `.` になったフォルダは中身がプロジェクトのルートに展開され、空文字になったフォルダは生成されません。
+
+- **同じパスのファイルは 1 か所にだけ置けます。** 共通と種類別の両方に置くと、Copier が上書き確認で止まり、自動実行では失敗します。
+  種類ごとに中身が違うファイルは各種類のフォルダに置き、ほぼ同じなら共通フォルダに置いて中で `{% if template_type == '...' %}` を使います。
+- フォルダ名を `.` にして中身を合流させる方法は、Copier のメンテナーが[ディスカッション](https://github.com/orgs/copier-org/discussions/2121)で紹介したもので、公式ドキュメントには載っていません。
+  Copier のバージョンを上げるときは、種類ごとの生成結果を確かめるテストが通ることを確認してください。
+- バージョンタグはすべての種類で共通です。ある種類だけを変更してタグを付けても、ほかの種類のプロジェクトにも
+  `.copier-answers.yml` だけが変わる更新 PR が作られます。
+
+種類を追加するときは、`copier.yml` の `template_type` の選択肢と計算値（例: `lambda_template`）、
+`template/{{ <種類>_template }}/` フォルダ、`scripts/lock_template.sh` の種類一覧、作成ワークフローの選択肢、テストをそろえて追加します。
 
 ## 初期設定
 
@@ -45,6 +70,7 @@ Repository creation が足りないと、リポジトリの作成が `403 Rate L
 
 Actions タブの **Create repository** を実行します。
 
+- `template_type`: テンプレートの種類（`batch` または `lambda`）
 - `repository_name`: 作成するリポジトリ名
 - `project_name`: 省略するとリポジトリ名と同じ
 - `visibility`: `private`（既定）または `public`
@@ -56,13 +82,13 @@ Actions タブの **Create repository** を実行します。
 
 ## テンプレートを更新する
 
-1. 開発コンテナで `batch-template/` を編集し、テストを実行します。
+1. 開発コンテナで `template/` の中を編集し、テストを実行します。
 
    ```bash
    poetry run pytest
    ```
 
-   `batch-template/pyproject.toml.jinja` の依存関係を変えたときは、テンプレートの `poetry.lock` も作り直します。
+   各種類の `pyproject.toml.jinja` の依存関係を変えたときは、その種類の `poetry.lock` も作り直します（全種類まとめて作り直します）。
    テストでも、ロックファイルが古いと失敗します。
 
    ```bash
@@ -91,5 +117,5 @@ Actions タブの **Copier update** から手動でも実行できます。
 手元で生成結果を確認するには、次のように実行します（`--vcs-ref HEAD` で未リリースの変更も対象になります）。
 
 ```bash
-poetry run copier copy --vcs-ref HEAD . /tmp/my-batch
+poetry run copier copy --vcs-ref HEAD --data template_type=lambda . /tmp/my-lambda
 ```

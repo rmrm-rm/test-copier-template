@@ -1,0 +1,12 @@
+import json
+import logging
+from typing import Any
+
+logger = logging.getLogger()
+logger.setLevel(logging.INFO)
+
+
+def handler(event: dict[str, Any], context: Any) -> dict[str, Any]:
+    logger.info("{{ project_name }}: received %s", json.dumps(event))
+    # ここに処理を書く
+    return {"statusCode": 200, "body": json.dumps({"message": "ok"})}

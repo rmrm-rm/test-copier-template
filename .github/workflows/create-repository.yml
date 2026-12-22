@@ -3,6 +3,12 @@ name: Create repository
 on:
   workflow_dispatch:
     inputs:
+      template_type:
+        description: テンプレートの種類
+        required: true
+        type: choice
+        options: [batch, lambda]
+        default: batch
       repository_name:
         description: 作成するリポジトリ名
         required: true
@@ -75,8 +81,10 @@ jobs:
         env:
           APP_TOKEN: ${{ steps.create-token.outputs.token }}
           PROJECT_NAME: ${{ inputs.project_name || inputs.repository_name }}
+          TEMPLATE_TYPE: ${{ inputs.template_type }}
         run: |
           poetry run copier copy --defaults \
+            --data "template_type=$TEMPLATE_TYPE" \
             --data "project_name=$PROJECT_NAME" \
             "https://github.com/$GITHUB_REPOSITORY.git" "$RUNNER_TEMP/project"
           cd "$RUNNER_TEMP/project"

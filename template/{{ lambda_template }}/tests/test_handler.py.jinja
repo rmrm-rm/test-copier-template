@@ -1,0 +1,6 @@
+from {{ package_name }}.handler import handler
+
+
+def test_handler_returns_ok() -> None:
+    response = handler({}, None)
+    assert response["statusCode"] == 200
